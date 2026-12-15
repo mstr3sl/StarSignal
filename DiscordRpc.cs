@@ -21,6 +21,7 @@ internal sealed class DiscordRpc : IDisposable
     private static readonly string[] Channels = { "Discord", "DiscordPTB", "DiscordCanary" };
     public readonly string ApplicationId;
     public readonly int Channel;
+    public string UserId { get; private set; }
     public string Username { get; private set; }
     public Task Closed { get; private set; }
 
@@ -182,12 +183,18 @@ internal sealed class DiscordRpc : IDisposable
                 var message = serializer.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(body));
                 var data = Value(message, "data") as Dictionary<string, object>;
                 var reason = Value(data, "message") as string ?? Value(message, "message") as string;
-                if (opcode == 2) throw new IOException(reason ?? "Discord closed the connection.");
+                if (opcode == 2)
+                {
+                    if (Convert.ToInt32(Value(message, "code")) == 4000)
+                        throw new InvalidDataException(reason ?? "Invalid application ID.");
+                    throw new IOException(reason ?? "Discord closed the connection.");
+                }
 
                 string evt = Value(message, "evt") as string;
                 if (evt == "READY")
                 {
                     var user = Value(data, "user") as Dictionary<string, object>;
+                    UserId = Value(user, "id") as string;
                     ready.TrySetResult(Value(user, "username") as string ?? "(unknown user)");
                     continue;
                 }
@@ -196,12 +203,12 @@ internal sealed class DiscordRpc : IDisposable
                 TaskCompletionSource<bool> call;
                 if (nonce != null && replies.TryRemove(nonce, out call))
                 {
-                    if (evt == "ERROR") call.TrySetException(new IOException(reason ?? "Discord rejected the activity."));
+                    if (evt == "ERROR") call.TrySetException(new InvalidDataException(reason ?? "Discord rejected the activity."));
                     else if ((Value(message, "cmd") as string) == "SET_ACTIVITY") call.TrySetResult(true);
                     else call.TrySetException(new IOException("Unexpected response from Discord."));
                 }
                 else if (evt == "ERROR" && !ready.Task.IsCompleted)
-                    ready.TrySetException(new IOException(reason ?? "Discord rejected the Application ID."));
+                    ready.TrySetException(new InvalidDataException(reason ?? "Discord rejected the Application ID."));
             }
         }
         catch (Exception error)

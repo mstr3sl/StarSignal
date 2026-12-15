@@ -1,0 +1,12 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+ <Canvas Width="120" Height="120">
+  <Path Stroke="#432A64" StrokeThickness="5" StrokeLineJoin="Round" Data="M50,17 Q60,-1 70,17 L82,39 106,43 Q125,46 111,62 L94,79 97,101 Q100,119 82,112 L60,101 38,112 Q20,119 23,101 L26,79 9,62 Q-5,46 14,43 L38,39 Z">
+   <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0.24,1"><GradientStop Color="#FFFBC3"/><GradientStop Color="#FFCF78" Offset="0.68"/><GradientStop Color="#FF9CBF" Offset="1"/></LinearGradientBrush></Path.Fill>
+  </Path>
+  <Ellipse Canvas.Left="29" Canvas.Top="67" Width="16" Height="9" Fill="#FC8D99"/>
+  <Ellipse Canvas.Left="75" Canvas.Top="67" Width="16" Height="9" Fill="#FC8D99"/>
+  <Path Stroke="#3D244D" StrokeThickness="7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M43,58 L43,63 M77,58 L77,63"/>
+  <Path Stroke="#3D244D" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M53,66 Q60,77 67,66"/>
+  <Path Stroke="White" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M51,32 L57,21"/>
+ </Canvas>
+</Viewbox>

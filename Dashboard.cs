@@ -1,451 +1,452 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
-using System.Drawing;
-using System.Runtime.InteropServices;
+using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using System.Windows.Markup;
+using Forms = System.Windows.Forms;
 
-internal static class Program
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyProduct("StarSignal")]
+
+internal class Dashboard
 {
-    [DllImport("user32.dll")]
-    private static extern bool SetProcessDPIAware();
+    static object Resource(string name)
+    {
+        using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            return XamlReader.Load(input);
+    }
 
     [STAThread]
-    private static void Main()
+    static void Main(string[] args)
     {
-        SetProcessDPIAware();
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new Dashboard());
-    }
-}
-
-internal sealed class Dashboard : Form
-{
-    private static readonly Color Background = Color.FromArgb(15, 16, 27);
-    private static readonly Color Surface = Color.FromArgb(29, 32, 48);
-    private static readonly Color Field = Color.FromArgb(36, 43, 61);
-    private static readonly Color Ink = Color.FromArgb(241, 243, 251);
-    private static readonly Color Muted = Color.FromArgb(171, 183, 209);
-    private static readonly Color Accent = Color.FromArgb(146, 239, 213);
-    private static readonly Color Green = Color.FromArgb(132, 224, 180);
-    private static readonly Color Error = Color.FromArgb(255, 163, 164);
-    private static readonly string[] ChannelNames = { "Stable", "PTB", "Canary" };
-    private static readonly string[] ActivityNames = { "Playing", "Listening", "Watching", "Competing" };
-    private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
-    private readonly ComboBox channel, type;
-    private readonly TextBox applicationId, title, details, state, asset, labelOne, urlOne, labelTwo, urlTwo;
-    private readonly CheckBox timer;
-    private readonly Button apply, clear, preset;
-    private readonly Label status, previewType, previewTitle, previewDetails, previewState, previewTimer;
-    private readonly Label previewButtonOne, previewButtonTwo;
-    private readonly Timer clock = new Timer { Interval = 500 };
-    private DiscordRpc active;
-    private long started;
-    private bool busy, closing;
-    private readonly NumericUpDown minutes;
-    private readonly CheckBox countdown;
-    private int activeMinutes;
-    private bool activeCountdown, activeTimer;
-    private readonly NotifyIcon tray = new NotifyIcon();
-    private bool restoreAtLogin;
-    private DateTime nextAttempt;
-
-    public Dashboard()
-    {
-        SuspendLayout();
-        Text = "StarSignal";
-        StartPosition = FormStartPosition.CenterScreen;
-        Font = new Font("Segoe UI", 10);
-        BackColor = Background;
-        ForeColor = Ink;
-        ClientSize = new Size(1000, 624);
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96, 96);
-
-        var mark = new Panel { Location = new Point(25, 20), Size = new Size(48, 48) };
-        Controls.Add(mark);
-        mark.Paint += (o,e) => {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            var area = mark.ClientRectangle;
-            using (var fill = new System.Drawing.Drawing2D.LinearGradientBrush(area, Accent, Color.MediumPurple, 45f))
-                e.Graphics.FillEllipse(fill, 1, 1, area.Width-2, area.Height-2);
-            e.Graphics.ScaleTransform(area.Width/48f, area.Height/48f);
-            using (var ink = new SolidBrush(Background))
-                e.Graphics.FillPolygon(ink, new[] {new Point(26,5),new Point(29,19),new Point(41,23),
-                    new Point(28,28),new Point(21,43),new Point(19,29),new Point(7,24),new Point(20,20)});
-        };
-        Caption(this, "StarSignal", 86, 12, 650, 42, 26, Ink, true);
-        Caption(this, "Discord activity studio", 88, 55, 540, 25, 11, Muted);
-
-        var save = Action(this, "Save preset", 585, 32, 185, 38, false);
-        var load = Action(this, "Load preset", 790, 32, 185, 38, false);
-        save.Click += (o, e) => PresetFile(true);
-        load.Click += (o, e) => PresetFile(false);
-        var editor = Card(this, 25, 94, 540, 509, Surface);
-        Caption(editor, "Activity settings", 18, 12, 300, 30, 16, Ink, true);
-        preset = Action(editor, "VPN preset", 382, 14, 139, 30, false);
-        channel = Choice(editor, "Discord client", ChannelNames, 18, 53, 240);
-        type = Choice(editor, "Activity type", ActivityNames, 278, 53, 243);
-        applicationId = Entry(editor, "Application ID", 18, 113, 330, 20);
-        var portal = Action(editor, "Developer Portal", 360, 135, 161, 27, false);
-        portal.Click += (sender, args) =>
+        bool first;
+        using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\StarSignal.Open.2", out first))
         {
-            try { Process.Start("https://discord.com/developers/applications"); }
-            catch (Exception error) { ShowStatus(error.Message, Error); }
-        };
-
-        title = Entry(editor, "Activity title", 18, 173, 240, 128);
-        asset = Entry(editor, "Large image asset key", 278, 173, 243, 128);
-        details = Entry(editor, "Details", 18, 233, 240, 128);
-        state = Entry(editor, "Second line", 278, 233, 243, 128);
-        labelOne = Entry(editor, "Button 1 label", 18, 293, 240, 32);
-        urlOne = Entry(editor, "Button 1 HTTPS URL", 278, 293, 243, 512);
-        labelTwo = Entry(editor, "Button 2 label", 18, 353, 240, 32);
-        urlTwo = Entry(editor, "Button 2 HTTPS URL", 278, 353, 243, 512);
-        timer = new CheckBox { Text = "Show timer", Location = new Point(18, 410), Size = new Size(118, 32) };
-        editor.Controls.Add(timer);
-        countdown = new CheckBox { Text = "Countdown", Location = new Point(151,410), Size = new Size(120,32) };
-        editor.Controls.Add(countdown);
-        Caption(editor, "Minutes", 278,410,83,32,10,Muted);
-        minutes = new NumericUpDown { Location = new Point(366,415), Width = 155, Maximum = 10080, BackColor = Field, ForeColor = Ink };
-        editor.Controls.Add(minutes);
-        apply = Action(editor, "Apply presence", 18, 454, 247, 36, true);
-        clear = Action(editor, "Clear presence", 278, 454, 243, 36, false);
-
-        var preview = Card(this, 585, 94, 390, 345, Surface);
-        Caption(preview, "Activity preview", 18, 12, 320, 36, 16, Ink, true);
-        var tile = Card(preview, 18, 60, 354, 265, Background);
-        var stripe = new Panel { Dock = DockStyle.Top, Height = 4 };
-        tile.Controls.Add(stripe);
-        stripe.Paint += (o,e) => {
-            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(stripe.ClientRectangle, Accent, Color.MediumPurple, 0f))
-                e.Graphics.FillRectangle(brush, stripe.ClientRectangle);
-        };
-        previewType = Caption(tile, "", 16, 12, 320, 25, 10, Accent, true);
-        previewTitle = Caption(tile, "", 16, 43, 320, 31, 18, Ink, true);
-        previewDetails = Caption(tile, "", 16, 83, 320, 24, 10, Ink);
-        previewState = Caption(tile, "", 16, 108, 320, 24, 10, Muted);
-        previewTimer = Caption(tile, "", 16, 138, 320, 24, 10, Green);
-        previewButtonOne = Caption(tile, "", 16, 174, 322, 34, 10, Ink);
-        previewButtonTwo = Caption(tile, "", 16, 216, 322, 34, 10, Ink);
-        foreach (var label in new[] { previewButtonOne, previewButtonTwo })
-        {
-            label.BackColor = Field;
-            label.TextAlign = ContentAlignment.MiddleCenter;
-        }
-
-        var connection = Card(this, 585, 454, 390, 149, Surface);
-        Caption(connection, "Connection", 18, 12, 350, 30, 16, Ink, true);
-        status = Caption(connection, "", 18, 49, 354, 84, 11, Muted);
-        status.TextAlign = ContentAlignment.TopLeft;
-        status.AutoEllipsis = false;
-        clear.Enabled = false;
-        ShowStatus("Open the Discord client you want to use, then apply your activity.", Muted);
-
-        foreach (var field in new[] { title, details, state, labelOne, labelTwo })
-            field.TextChanged += (sender, args) => UpdatePreview();
-        type.SelectedIndexChanged += (sender, args) => UpdatePreview();
-        timer.CheckedChanged += (sender, args) => UpdatePreview();
-        preset.Click += (sender, args) =>
-        {
-            var settings = PresenceSettings.Preset();
-            settings.Channel = channel.SelectedIndex;
-            settings.Type = 0;
-            settings.ApplicationId = applicationId.Text;
-            settings.Asset = asset.Text;
-            Fill(settings);
-        };
-        apply.Click += async (sender, args) => await Apply();
-        clear.Click += async (sender, args) => await Clear();
-        clock.Tick += (sender, args) => UpdateClock();
-        LoadSettings();
-        tray.Icon = SystemIcons.Application;
-        tray.Text = "StarSignal";
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Open studio", null, (o,e) => Restore());
-        menu.Items.Add("Quit", null, (o,e) => Close());
-        tray.ContextMenuStrip = menu;
-        tray.DoubleClick += (o,e) => Restore();
-        Resize += (o,e) => { if (WindowState == FormWindowState.Minimized) { tray.Visible = true; Hide(); } };
-        FormClosed += (o,e) => tray.Dispose();
-        Shown += (o,e) => {
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--background") >= 0) {
-                restoreAtLogin = applicationId.Text.Length > 0;
-                WindowState = FormWindowState.Minimized;
+            bool background = Array.IndexOf(args, "--background") >= 0;
+            if (!first) { if (!background) signal.Set(); return; }
+            try
+            {
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+                var studio = new Dashboard(background);
+                var listener = ThreadPool.RegisterWaitForSingleObject(signal,
+                    (state,timeout) => app.Dispatcher.BeginInvoke(new Action(studio.Open)), null, -1, false);
+                app.Run();
+                listener.Unregister(null);
             }
+            catch (Exception ex) { MessageBox.Show(ex.GetBaseException().Message, "StarSignal"); }
+        }
+    }
+
+    readonly Window window = (Window)Resource("Studio.xaml");
+    readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
+    readonly DispatcherTimer clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+    readonly string[] kinds = { "Playing", "Listening", "Watching", "Competing" };
+    readonly string[] modes = { "Timer off", "Elapsed", "Countdown" };
+    readonly Session session;
+    readonly Button[] channels = new Button[3];
+    readonly string startup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "StarSignal.lnk");
+    readonly string folder = Path.Combine(PresenceSettings.DataFolder, "Presets");
+    int channel, kind, mode;
+    bool quitting, filling, clearing;
+    string draft = "New activity";
+    string loadedPath;
+    T Find<T>(string name) where T : FrameworkElement { return (T)window.FindName(name); }
+    TextBox Box(string name) { return Find<TextBox>(name); }
+    TextBlock Label(string name) { return Find<TextBlock>(name); }
+    Button Btn(string name) { return Find<Button>(name); }
+    CheckBox Check(string name) { return Find<CheckBox>(name); }
+    ListBox List { get { return Find<ListBox>("Presets"); } }
+    void On(string name, Action action)
+    {
+        Btn(name).Click += (o,e) => {
+            try { action(); }
+            catch (Exception ex) { MessageBox.Show(window, ex.Message, "StarSignal"); }
         };
-        clock.Tick += async (o,e) => {
-            if (!restoreAtLogin || busy || active != null || DateTime.UtcNow < nextAttempt) return;
-            nextAttempt = DateTime.UtcNow.AddSeconds(30);
-            await Apply();
+    }
+
+    public Dashboard(bool background)
+    {
+        window.MaxHeight = SystemParameters.WorkArea.Height;
+        window.MaxWidth = SystemParameters.WorkArea.Width;
+        Directory.CreateDirectory(folder);
+        Profile profile;
+        try { profile = Profile.Load(); }
+        catch (Exception ex)
+        {
+            profile = new Profile();
+            MessageBox.Show("Could not restore your previous session. " + ex.Message, "StarSignal");
+        }
+        session = new Session(profile, background);
+        session.Changed += Refresh;
+        Find<ContentControl>("Logo").Content = Resource("Star.xaml");
+        Find<ContentControl>("Mascot").Content = Resource("Star.xaml");
+        for (int i = 0; i < 3; i++)
+        {
+            int index = i;
+            var button = new Button { Content = Session.Clients[i], Padding = new Thickness(3,10,3,10) };
+            channels[i] = button;
+            Find<System.Windows.Controls.Primitives.UniformGrid>("Clients").Children.Add(button);
+            button.Click += (o,e) => { channel = index; Preview(); };
+        }
+        On("Kind", () => SelectMenu("Kind", kinds, i => kind = i));
+        On("TimerMode", () => SelectMenu("TimerMode", modes, i => mode = i));
+        On("Library", () => { ReloadList(); Toggle("Shelf"); });
+        On("Options", () => Toggle("Preferences"));
+        On("Portal", () => Process.Start("https://discord.com/developers/applications"));
+        On("Folder", () => Process.Start(PresenceSettings.DataFolder));
+        On("VPN", () => {
+            var s = PresenceSettings.Preset();
+            s.Channel = channel;
+            s.ApplicationId = Box("AppId").Text;
+            s.Asset = Box("Asset").Text;
+            Fill(s,"VPN preset");
+        });
+        On("Apply", () => Publish(false));
+        On("Reset", () => Publish(true));
+        Btn("Reset").ToolTip = "Apply this draft and restart its timer";
+        On("Clear", () => Clear());
+        foreach (string name in new[] { "AppId","TitleBox","Asset","Details","State","Label1","Url1","Label2","Url2","Duration" })
+            Box(name).TextChanged += (o,e) => { if (!filling) Preview(); };
+        SetupLibrary();
+        Check("ToTray").IsChecked = profile.CloseToTray;
+        Check("Resume").IsChecked = profile.Resume;
+        Check("Motion").IsChecked = profile.Motion;
+        Check("Login").IsChecked = File.Exists(startup) && OwnShortcut();
+        Check("Resume").IsEnabled = Check("Login").IsChecked == true;
+        Check("ToTray").Click += (o,e) => { profile.CloseToTray = Check("ToTray").IsChecked == true; session.Save(); };
+        Check("Resume").Click += (o,e) => { profile.Resume = Check("Resume").IsChecked == true; session.Save(); };
+        Check("Motion").Click += (o,e) => { profile.Motion = Check("Motion").IsChecked == true; Animate(); session.Save(); };
+        Check("Login").Click += (o,e) => SetStartup();
+        try { Fill(profile.Published ?? PresenceSettings.Load(), profile.Published == null ? "New activity" : "Last applied"); }
+        catch (Exception ex) { Fill(PresenceSettings.Preset(),"VPN preset"); Label("Hint").Text = ex.Message; }
+        tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath);
+        window.Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(tray.Icon.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+        tray.ContextMenuStrip = new Forms.ContextMenuStrip();
+        tray.ContextMenuStrip.Items.Add("Open StarSignal",null,(o,e) => Open());
+        tray.ContextMenuStrip.Items.Add("Clear activity",null,(o,e) => Clear());
+        tray.ContextMenuStrip.Items.Add("Quit",null,(o,e) => Quit());
+        tray.DoubleClick += (o,e) => Open();
+        tray.Visible = true;
+        window.SizeChanged += (o,e) => {
+            bool compact = window.ActualWidth < 955;
+            var preview = Find<StackPanel>("PreviewPanel");
+            Grid.SetColumn(preview,compact ? 0 : 1);
+            Grid.SetRow(preview,compact ? 1 : 0);
+            Find<Grid>("Workspace").ColumnDefinitions[1].Width = compact ? new GridLength(0) : new GridLength(1,GridUnitType.Star);
         };
+        window.StateChanged += (o,e) => { if (window.WindowState == WindowState.Minimized) window.Hide(); };
+        window.IsVisibleChanged += (o,e) => Animate();
+        window.Closing += (o,e) => {
+            if (quitting) return;
+            e.Cancel = true;
+            if (profile.CloseToTray) window.Hide();
+            else window.Dispatcher.BeginInvoke(new Action(Quit));
+        };
+        Application.Current.SessionEnding += (o,e) => { quitting = true; tray.Dispose(); };
+        clock.Tick += async (o,e) => { if (window.IsVisible) UpdateTime(); await session.Tick(); };
         clock.Start();
-        ResumeLayout(false);
+        Refresh();
+        if (!background) Open();
     }
 
-    private void Restore()
+    bool OwnShortcut()
     {
-        Show();
-        WindowState = FormWindowState.Normal;
-        Activate();
-        tray.Visible = false;
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        dynamic shortcut = shell.CreateShortcut(startup);
+        return string.Equals(shortcut.TargetPath, Forms.Application.ExecutablePath, StringComparison.OrdinalIgnoreCase);
     }
 
-    private void PresetFile(bool save)
+    void SetStartup()
     {
         try
         {
-            string folder = Path.Combine(PresenceSettings.DataFolder, "Presets");
-            Directory.CreateDirectory(folder);
-            using (FileDialog dialog = save ? (FileDialog)new SaveFileDialog() : new OpenFileDialog())
+            if (Check("Login").IsChecked == true)
             {
-                dialog.InitialDirectory = folder;
-                dialog.Filter = "StarSignal presets (*.json)|*.json";
-                dialog.DefaultExt = "json";
-                dialog.RestoreDirectory = true;
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                if (save) ReadSettings().Save(dialog.FileName);
-                else Fill(PresenceSettings.Read(dialog.FileName));
-                Text = "StarSignal  /  " + Path.GetFileNameWithoutExtension(dialog.FileName);
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                dynamic link = shell.CreateShortcut(startup);
+                link.TargetPath = Forms.Application.ExecutablePath;
+                link.Arguments = "--background";
+                link.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
+                link.Save();
             }
+            else if (OwnShortcut()) File.Delete(startup);
         }
-        catch (Exception error) { MessageBox.Show(this, error.Message, "Preset"); }
+        catch (Exception ex) { Check("Login").IsChecked = false; MessageBox.Show(ex.Message); }
+        Check("Resume").IsEnabled = Check("Login").IsChecked == true;
     }
 
-    private void LoadSettings()
+    void Open()
     {
-        try { Fill(PresenceSettings.Load()); }
-        catch (Exception)
+        window.Show();
+        window.WindowState = WindowState.Normal;
+        window.Activate();
+        window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(.5,1,TimeSpan.FromMilliseconds(210)));
+    }
+
+    void Animate()
+    {
+        var previous = Find<ContentControl>("Mascot").RenderTransform as TranslateTransform;
+        if (previous != null) previous.BeginAnimation(TranslateTransform.YProperty,null);
+        var shift = new TranslateTransform();
+        Find<ContentControl>("Mascot").RenderTransform = shift;
+        if (!session.Data.Motion || !window.IsVisible || !SystemParameters.ClientAreaAnimation) return;
+        shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6,6,TimeSpan.FromSeconds(1.8)) {
+            AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        });
+    }
+
+    void Toggle(string name)
+    {
+        var panel = Find<Border>(name);
+        panel.Visibility = panel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        if (panel.Visibility == Visibility.Visible)
+            panel.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(180)));
+    }
+
+    void SelectMenu(string name, string[] choices, Action<int> choose)
+    {
+        var menu = new ContextMenu { PlacementTarget = Btn(name), Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        for (int i = 0; i < choices.Length; i++)
         {
-            Fill(PresenceSettings.Preset());
-            ShowStatus("Saved settings could not be loaded. The VPN preset is ready to edit.", Error);
+            int index = i;
+            var item = new MenuItem { Header = choices[i], MinWidth = Btn(name).ActualWidth };
+            item.Click += (o,e) => { choose(index); Preview(); };
+            menu.Items.Add(item);
         }
+        menu.IsOpen = true;
     }
 
-    private void Fill(PresenceSettings settings)
+    void ReloadList()
     {
-        channel.SelectedIndex = settings.Channel >= 0 && settings.Channel < ChannelNames.Length ? settings.Channel : 0;
-        type.SelectedIndex = settings.Type >= 0 && settings.Type < ActivityNames.Length ? settings.Type : 0;
-        applicationId.Text = settings.ApplicationId ?? "";
-        title.Text = settings.Title ?? "";
-        details.Text = settings.Details ?? "";
-        state.Text = settings.State ?? "";
-        asset.Text = settings.Asset ?? "";
-        minutes.Value = Math.Max(0, Math.Min(10080, settings.Minutes));
-        countdown.Checked = settings.Countdown;
-        timer.Checked = settings.Timer;
-        labelOne.Text = settings.ButtonOne ?? "";
-        urlOne.Text = settings.UrlOne ?? "";
-        labelTwo.Text = settings.ButtonTwo ?? "";
-        urlTwo.Text = settings.UrlTwo ?? "";
-        UpdatePreview();
+        List.Items.Clear();
+        foreach (var file in Directory.GetFiles(folder,"*.json")) List.Items.Add(Path.GetFileNameWithoutExtension(file));
     }
 
-    private PresenceSettings ReadSettings()
+    string Destination()
     {
+        string name = Box("PresetName").Text.Trim();
+        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith("."))
+            throw new ArgumentException("Enter a valid preset name.");
+        return Path.Combine(folder,name + ".json");
+    }
+
+    string Selected()
+    {
+        if (List.SelectedItem == null) throw new ArgumentException("Select a saved preset first.");
+        return Path.Combine(folder,List.SelectedItem + ".json");
+    }
+
+    void LoadPreset(string path)
+    {
+        var s = PresenceSettings.Read(path);
+        s.Validate();
+        s.ValidateButtons();
+        if (!string.IsNullOrEmpty(s.ApplicationId)) s.Activity(0);
+        Fill(s,Path.GetFileNameWithoutExtension(path));
+        loadedPath = path;
+        Find<Border>("Shelf").Visibility = Visibility.Collapsed;
+    }
+
+    void SetupLibrary()
+    {
+        List.SelectionChanged += (o,e) => { if (List.SelectedItem != null) Box("PresetName").Text = List.SelectedItem.ToString(); };
+        On("Save", () => {
+            string path = Destination();
+            if (File.Exists(path) && MessageBox.Show("Replace this preset?", "StarSignal", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            var s = Read();
+            s.Validate();
+            s.ValidateButtons();
+            if (!string.IsNullOrEmpty(s.ApplicationId)) s.Activity(0);
+            s.Save(path);
+            loadedPath = path;
+            draft = Path.GetFileNameWithoutExtension(path);
+            Label("Draft").Text = draft;
+            ReloadList();
+        });
+        On("Load", () => LoadPreset(Selected()));
+        On("Rename", () => {
+            string from = Selected(), to = Destination();
+            File.Move(from,to);
+            if (from == loadedPath) { loadedPath = to; draft = Path.GetFileNameWithoutExtension(to); Label("Draft").Text = draft; }
+            ReloadList();
+        });
+        On("Copy", () => {
+            string from = Selected(), to = Destination();
+            if (from == to) to = Path.Combine(folder,List.SelectedItem + " copy.json");
+            File.Copy(from,to);
+            ReloadList();
+        });
+        On("Delete", () => {
+            string path = Selected();
+            if (MessageBox.Show("Delete " + List.SelectedItem + "?", "StarSignal", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            File.Delete(path);
+            if (path == loadedPath) { loadedPath = null; draft = "New activity"; Label("Draft").Text = draft; }
+            ReloadList();
+        });
+        On("Import", () => {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "JSON preset|*.json" };
+            if (dialog.ShowDialog(window) == true) LoadPreset(dialog.FileName);
+        });
+        On("Export", () => {
+            var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "JSON preset|*.json", FileName = draft };
+            if (dialog.ShowDialog(window) == true)
+            {
+                var s = Read();
+                s.Validate();
+                s.ValidateButtons();
+                s.Save(dialog.FileName);
+            }
+        });
+    }
+
+    static string Format(long seconds)
+    {
+        return string.Format("{0:00}:{1:00}:{2:00}",seconds / 3600,seconds / 60 % 60,seconds % 60);
+    }
+
+    int Duration()
+    {
+        var parts = Box("Duration").Text.Split(':');
+        int h,m,s;
+        if (parts.Length != 3 || !int.TryParse(parts[0],out h) || !int.TryParse(parts[1],out m) ||
+            !int.TryParse(parts[2],out s) || h < 0 || h > 168 || m < 0 || m > 59 || s < 0 || s > 59 ||
+            h * 3600 + m * 60 + s > 604800) return -1;
+        return h * 3600 + m * 60 + s;
+    }
+
+    void Fill(PresenceSettings s, string name)
+    {
+        s.Validate();
+        filling = true;
+        loadedPath = null;
+        draft = name;
+        channel = s.Channel;
+        kind = s.Type;
+        mode = s.Timer ? (s.Countdown ? 2 : 1) : 0;
+        Box("AppId").Text = s.ApplicationId;
+        Box("TitleBox").Text = s.Title;
+        Box("Details").Text = s.Details;
+        Box("State").Text = s.State;
+        Box("Asset").Text = s.Asset;
+        Box("Label1").Text = s.ButtonOne;
+        Box("Label2").Text = s.ButtonTwo;
+        Box("Url1").Text = s.UrlOne;
+        Box("Url2").Text = s.UrlTwo;
+        Box("Duration").Text = Format(s.Minutes * 60 + s.Seconds);
+        filling = false;
+        Preview();
+        Label("Draft").Text = draft;
+    }
+
+    PresenceSettings Read()
+    {
+        int seconds = Duration();
+        if (mode != 0 && seconds < 0) throw new ArgumentException("Use HH:MM:SS up to 168:00:00.");
+        seconds = Math.Max(0,seconds);
         return new PresenceSettings {
-            Channel = channel.SelectedIndex, Type = type.SelectedIndex, ApplicationId = applicationId.Text.Trim(),
-            Title = title.Text.Trim(), Details = details.Text.Trim(), State = state.Text.Trim(), Asset = asset.Text.Trim(),
-            Minutes = (int)minutes.Value, Countdown = countdown.Checked, Timer = timer.Checked, ButtonOne = labelOne.Text.Trim(), UrlOne = urlOne.Text.Trim(),
-            ButtonTwo = labelTwo.Text.Trim(), UrlTwo = urlTwo.Text.Trim()
+            Channel = channel, Type = kind, ApplicationId = Box("AppId").Text.Trim(),
+            Title = Box("TitleBox").Text.Trim(), Details = Box("Details").Text.Trim(), State = Box("State").Text.Trim(),
+            Asset = Box("Asset").Text.Trim(), Timer = mode != 0, Countdown = mode == 2, Minutes = seconds / 60, Seconds = seconds % 60,
+            ButtonOne = Box("Label1").Text.Trim(), ButtonTwo = Box("Label2").Text.Trim(),
+            UrlOne = Box("Url1").Text.Trim(), UrlTwo = Box("Url2").Text.Trim()
         };
     }
 
-    private async Task Apply()
+    void Preview()
     {
-        PresenceSettings settings = ReadSettings();
-        long start = started == 0 ? (long)(DateTime.UtcNow - Epoch).TotalSeconds : started;
-        bool reuse = active != null && !active.Closed.IsCompleted &&
-            active.Channel == settings.Channel && active.ApplicationId == settings.ApplicationId;
-        if (settings.Timer && settings.Countdown && settings.Minutes == 0)
-        { ShowStatus("Set a countdown of at least one minute.", Error); return; }
-        if (!reuse || settings.Countdown != activeCountdown || settings.Minutes != activeMinutes || settings.Timer != activeTimer)
-            start = (long)(DateTime.UtcNow - Epoch).TotalSeconds + (settings.Countdown ? 1 : -1) * settings.Minutes * 60L;
-        object activity;
-        try { activity = settings.Activity(start); }
-        catch (ArgumentException error) { ShowStatus(error.Message + ActiveNote(), Error); return; }
+        Label("Draft").Text = draft + "  ·  Edited";
+        for (int i = 0; i < 3; i++)
+        {
+            channels[i].Background = i == channel ? Brushes.Thistle : new SolidColorBrush(Color.FromRgb(55,50,79));
+            channels[i].Foreground = i == channel ? Brushes.MidnightBlue : Brushes.White;
+        }
+        Btn("Kind").Content = kinds[kind] + "   ▾";
+        Btn("TimerMode").Content = modes[mode] + "   ▾";
+        Box("Duration").IsEnabled = mode != 0;
+        Btn("Reset").IsEnabled = mode != 0 && !session.Busy && !clearing;
+        Label("Mode").Text = "DRAFT   /   " + kinds[kind].ToUpperInvariant() + "   ·   " + Session.Clients[channel];
+        Label("Headline").Text = string.IsNullOrWhiteSpace(Box("TitleBox").Text) ? "Discord application" : Box("TitleBox").Text;
+        Label("Line1").Text = Box("Details").Text;
+        Label("Art").Text = string.IsNullOrWhiteSpace(Box("Asset").Text) ? "" : "Artwork  ·  " + Box("Asset").Text;
+        Label("Line2").Text = Box("State").Text;
+        var links = Find<StackPanel>("Links");
+        links.Children.Clear();
+        Label("Hint").Text = "";
+        foreach (string number in new[] { "1","2" })
+        {
+            string text = Box("Label"+number).Text.Trim(), url = Box("Url"+number).Text.Trim();
+            if (text == "" && url == "") continue;
+            Uri uri;
+            if (text == "" || !Uri.TryCreate(url,UriKind.Absolute,out uri) || uri.Scheme != "https" || uri.UserInfo != "")
+                Label("Hint").Text = "Check button " + number + " and its HTTPS link.";
+            links.Children.Add(new Border {
+                Background = new SolidColorBrush(Color.FromRgb(56,50,80)), CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(9), Margin = new Thickness(0,3,0,3), ToolTip = url,
+                Child = new TextBlock { Text = text, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
+            });
+        }
+        UpdateTime();
+    }
 
-        SetBusy(true);
-        DiscordRpc target = reuse ? active : null;
+    void UpdateTime()
+    {
+        int duration = Duration();
+        if (mode == 0 || duration < 0) { Label("Time").Text = mode == 0 ? "" : "Use HH:MM:SS"; return; }
+        long delta = Session.Now - session.Data.Anchor;
+        long seconds = session.Matches(Read()) ? Math.Max(0,mode == 2 ? -delta : delta) : duration;
+        Label("Time").Text = Format(seconds) + (mode == 2 ? " remaining" : " elapsed");
+    }
+
+    void Refresh()
+    {
+        if (quitting) return;
+        var live = session.Current;
+        string status = live == null ? (session.Waiting ? "Waiting for Discord" : "Offline") :
+            "Live on " + Session.Clients[live.Channel] + "  ·  " + session.Data.Published.Title;
+        Label("Live").Text = status;
+        Label("Status").Text = session.Message;
+        tray.Text = "StarSignal · " + status.Substring(0, Math.Min(46,status.Length));
+        Btn("Apply").IsEnabled = !session.Busy && !clearing;
+        Btn("Reset").IsEnabled = Btn("Apply").IsEnabled && mode != 0;
+        Btn("Clear").IsEnabled = !clearing && (live != null || session.Waiting || session.Busy || session.Data.Armed);
+        UpdateTime();
+    }
+
+    async void Publish(bool reset)
+    {
         try
         {
-            ShowStatus("Connecting to Discord " + ChannelNames[settings.Channel] + "...", Muted);
-            settings.Save();
-            if (!reuse)
-            {
-                target = await Task.Run(() => DiscordRpc.Connect(settings.Channel, settings.ApplicationId));
-                await ReleaseActive();
-            }
-            await target.SetActivity(activity);
-            active = target;
-            started = start;
-            activeMinutes = settings.Minutes;
-            activeCountdown = settings.Countdown;
-            activeTimer = settings.Timer;
-            ShowStatus("Live on Discord " + ChannelNames[active.Channel] + " as @" + active.Username + ".", Green);
-            if (!reuse) WatchConnection(target);
+            var settings = Read();
+            await session.Publish(settings,reset,false);
         }
-        catch (Exception error)
-        {
-            if (target != null)
-            {
-                if (target == active) { active = null; started = 0; }
-                target.Dispose();
-            }
-            ShowStatus(error.Message + ActiveNote(), Error);
-        }
-        finally { SetBusy(false); UpdateClock(); }
+        catch (Exception ex) { Label("Hint").Text = ex.Message; }
     }
 
-    private string ActiveNote()
+    async void Clear()
     {
-        return active == null ? "" : " The previous activity is still live on " + ChannelNames[active.Channel] + ".";
+        if (clearing || quitting) return;
+        clearing = true;
+        await session.Clear(false);
+        clearing = false;
+        Refresh();
     }
 
-    private async void WatchConnection(DiscordRpc target)
+    async void Quit()
     {
-        await target.Closed;
-        if (closing || active != target) return;
-        active = null;
-        started = 0;
-        clear.Enabled = false;
-        ShowStatus("Discord disconnected. Apply again after you reopen the client.", Error);
-        UpdateClock();
-    }
-
-    private async Task ReleaseActive()
-    {
-        DiscordRpc previous = active;
-        active = null;
-        started = 0;
-        if (previous == null) return;
-        try { await previous.SetActivity(null); }
-        finally { previous.Dispose(); }
-    }
-
-    private async Task Clear()
-    {
-        restoreAtLogin = false;
-        SetBusy(true);
-        try { await ReleaseActive(); ShowStatus("Presence cleared.", Muted); }
-        catch (Exception error) { ShowStatus("Could not confirm clearing. " + error.Message, Error); }
-        finally { SetBusy(false); UpdateClock(); }
-    }
-
-    protected override async void OnFormClosing(FormClosingEventArgs e)
-    {
-        if (closing) { base.OnFormClosing(e); return; }
-        if (busy) { e.Cancel = true; return; }
-        if (active == null) { clock.Dispose(); base.OnFormClosing(e); return; }
-        e.Cancel = true;
-        await Clear();
-        closing = true;
-        clock.Dispose();
-        Close();
-    }
-
-    private void SetBusy(bool value)
-    {
-        busy = value;
-        apply.Enabled = !value;
-        preset.Enabled = !value;
-        clear.Enabled = !value && active != null;
-    }
-
-    private void ShowStatus(string message, Color color)
-    {
-        status.Text = message;
-        status.ForeColor = color;
-    }
-
-    private void UpdatePreview()
-    {
-        previewType.Text = type.SelectedIndex < 0 ? "" : ActivityNames[type.SelectedIndex].ToUpperInvariant();
-        previewTitle.Text = title.Text.Trim().Length == 0 ? "Discord application name" : title.Text.Trim();
-        previewDetails.Text = details.Text.Trim();
-        previewState.Text = state.Text.Trim();
-        previewButtonOne.Visible = labelOne.Text.Trim().Length > 0;
-        previewButtonTwo.Visible = labelTwo.Text.Trim().Length > 0;
-        previewButtonOne.Text = labelOne.Text.Trim();
-        previewButtonTwo.Text = labelTwo.Text.Trim();
-        UpdateClock();
-    }
-
-    private void UpdateClock()
-    {
-        bool matching = started != 0 && activeTimer && activeCountdown == countdown.Checked && activeMinutes == minutes.Value;
-        long delta = (long)(DateTime.UtcNow - Epoch).TotalSeconds - started;
-        long seconds = matching ? Math.Max(0, countdown.Checked ? -delta : delta) : (long)minutes.Value * 60;
-        previewTimer.Text = timer.Checked ? string.Format("{0}:{1:00}:{2:00} {3}", seconds / 3600,
-            seconds / 60 % 60, seconds % 60, countdown.Checked ? "remaining" : "elapsed") : "";
-    }
-
-    private static Panel Card(Control parent, int x, int y, int width, int height, Color color)
-    {
-        var card = new Panel { Location = new Point(x, y), Size = new Size(width, height), BackColor = color };
-        card.Paint += (o,e) => {
-            var r = card.ClientRectangle;
-            using (var border = new Pen(Color.FromArgb(53, 57, 77)))
-                e.Graphics.DrawRectangle(border, 0, 0, r.Width-1, r.Height-1);
-        };
-        parent.Controls.Add(card);
-        return card;
-    }
-
-    private static Label Caption(Control parent, string text, int x, int y, int width, int height,
-        float size, Color color, bool bold = false)
-    {
-        var label = new Label {
-            Text = text, Location = new Point(x, y), Size = new Size(width, height), AutoEllipsis = true,
-            TextAlign = ContentAlignment.MiddleLeft, ForeColor = color,
-            Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular)
-        };
-        parent.Controls.Add(label);
-        return label;
-    }
-
-    private static TextBox Entry(Control parent, string caption, int x, int y, int width, int max)
-    {
-        Caption(parent, caption, x, y, width, 20, 9, Muted);
-        var box = new TextBox { AccessibleName = caption, Location = new Point(x, y + 22),
-            Size = new Size(width, 27), MaxLength = max, BackColor = Field, ForeColor = Ink, BorderStyle = BorderStyle.FixedSingle };
-        parent.Controls.Add(box);
-        return box;
-    }
-
-    private static ComboBox Choice(Control parent, string caption, string[] options, int x, int y, int width)
-    {
-        Caption(parent, caption, x, y, width, 20, 9, Muted);
-        var box = new ComboBox { AccessibleName = caption, Location = new Point(x, y + 22), Width = width,
-            BackColor = Field, ForeColor = Ink, FlatStyle = FlatStyle.Flat, DropDownStyle = ComboBoxStyle.DropDownList };
-        box.DrawMode = DrawMode.OwnerDrawFixed;
-        box.DrawItem += (sender, args) =>
-        {
-            if (args.Index < 0) return;
-            bool selected = (args.State & DrawItemState.Selected) != 0;
-            using (var brush = new SolidBrush(selected ? Accent : Field))
-                args.Graphics.FillRectangle(brush, args.Bounds);
-            TextRenderer.DrawText(args.Graphics, box.GetItemText(box.Items[args.Index]), box.Font,
-                args.Bounds, selected ? Background : Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-        };
-        box.Items.AddRange(options);
-        parent.Controls.Add(box);
-        return box;
-    }
-
-    private static Button Action(Control parent, string text, int x, int y, int width, int height, bool primary)
-    {
-        var button = new Button { Text = text, Location = new Point(x, y), Size = new Size(width, height),
-            FlatStyle = FlatStyle.Flat, BackColor = primary ? Accent : Field, ForeColor = primary ? Background : Ink,
-            Font = new Font("Segoe UI", 10, FontStyle.Bold), UseVisualStyleBackColor = false, Cursor = Cursors.Hand };
-        button.FlatAppearance.BorderSize = 0;
-        parent.Controls.Add(button);
-        return button;
+        if (quitting) return;
+        quitting = true;
+        clock.Stop();
+        tray.Visible = false;
+        await session.Clear(true);
+        tray.Dispose();
+        Application.Current.Shutdown();
     }
 }
-

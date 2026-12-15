@@ -1,15 +1,26 @@
-# StarSignal
+# StarSignal 2.0
 
-A Windows desktop studio for Discord Rich Presence. Select Stable, PTB or Canary, enter your Discord application ID, edit the preview, then choose **Apply presence**. A successful connection shows the Discord username.
+A Windows dashboard for Discord Rich Presence. Edit an activity, save presets, and choose Stable, PTB or Canary. The animated mascot in the editor is local. Discord shows the art associated with your application asset key.
 
-## Portable
-Extract the complete ZIP to a writable folder. Run StarSignal.exe alongside portable.flag. Settings and named JSON presets live in the adjacent Data folder. Move that folder with the executable to carry your profiles. On first use the app reads existing Presence Studio settings when available.
+## Get started
 
-## Install
-Run StarSignalSetup.exe and choose Install / update. This installs the studio in your user account and adds a Start menu shortcut. Select the sign-in checkbox to launch in the system tray at login and restore your last applied activity when Discord becomes available. Minimize to keep the app running. Double-click its tray icon to reopen it. Clear presence stops automatic restoration for the session. Close the studio before updating or uninstalling. Run setup again to uninstall. Installed settings and presets live in %LOCALAPPDATA%\StarSignal\Data. Use Load preset to import a portable preset into the editor, then Save preset to keep a local copy.
+- **Portable** — Extract the portable ZIP into a writable folder. Keep StarSignal.exe and portable.flag together. Move the adjacent Data folder with the app to keep presets.
+- **Installed** — Quit an older copy from the tray, run StarSignalSetup.exe and choose Install / update. Launch StarSignal from Start. Settings are in %LOCALAPPDATA%\StarSignal\Data. Uninstall through Windows Installed Apps or run setup again. Presets are retained. The installed setup executable can remain after it uninstalls itself.
 
-## Edit
-Save preset writes a named JSON file. Load preset opens it as a draft. Apply publishes the draft. The minutes field sets elapsed time already on the clock, or time remaining when Countdown is selected. Reapplying the same timing options preserves the running clock. Clear and apply again to restart it. The VPN preset includes example addresses. Button links use HTTPS. Upload artwork to your Discord application's Rich Presence assets and enter its key in the editor.
+Open your chosen Discord desktop client and sign in. Copy the Application ID from your [Discord application](https://discord.com/developers/applications). Enter it in StarSignal and choose **Apply presence**. The connection card shows the Discord username. Enable activity sharing in Discord to let friends see the result.
+
+## Editing
+
+**My presets** opens your library. Type a name and choose **Save draft**. Select a saved name to load or duplicate it. Edit the selected name before choosing **Rename**. Import opens an external JSON preset in the editor. Save it to add it to your library. Previous StarSignal JSON presets still work. Review imported links before applying.
+
+Use the timer menu to select Off, Elapsed or Countdown. Enter hours, minutes and seconds, up to seven days. Elapsed starts with the entered offset. Countdown clears the activity at zero. **Restart timer** publishes the current draft with a new start or end time. Reapplying the same timer settings on the same app and channel keeps the original timestamp.
+
+## Background operation
+
+Closing the window hides it by default. Double-click the tray star to reopen. Right-click to clear the activity or quit. Disable **Close to tray** in Settings to make X quit. Each user session runs a single copy. Quit the active copy before switching between installed and portable builds.
+
+Enable **Start at sign-in** and **Restore activity at sign-in** to republish the last accepted activity. An older build's settings load as a draft until you apply them. Reconnects preserve the original timestamp. An expired countdown stays cleared. **Clear presence** cancels restoration until you apply again. Quit closes the session while retaining your sign-in preference. If the Discord account changes during an automatic reconnect, apply manually to confirm the new account.
 
 ## Build
-Run build.ps1 in Windows PowerShell from a 64-bit Windows installation with .NET Framework 4.8. The build produces the dashboard executable and a standalone installer.
+
+Run ./build.ps1 from PowerShell on 64-bit Windows with .NET Framework 4.8. It builds the multi-size icon from Star.xaml and compiles both Windows executables. Include portable.flag in portable distributions. The installer embeds its own copy of the app.
