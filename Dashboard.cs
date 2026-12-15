@@ -67,8 +67,18 @@ internal sealed class Dashboard : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
 
-        var mark = Caption(this, "✦", 25, 12, 52, 64, 32, Accent, true);
-        mark.TextAlign = ContentAlignment.MiddleCenter;
+        var mark = new Panel { Location = new Point(25, 20), Size = new Size(48, 48) };
+        Controls.Add(mark);
+        mark.Paint += (o,e) => {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var area = mark.ClientRectangle;
+            using (var fill = new System.Drawing.Drawing2D.LinearGradientBrush(area, Accent, Color.MediumPurple, 45f))
+                e.Graphics.FillEllipse(fill, 1, 1, area.Width-2, area.Height-2);
+            e.Graphics.ScaleTransform(area.Width/48f, area.Height/48f);
+            using (var ink = new SolidBrush(Background))
+                e.Graphics.FillPolygon(ink, new[] {new Point(26,5),new Point(29,19),new Point(41,23),
+                    new Point(28,28),new Point(21,43),new Point(19,29),new Point(7,24),new Point(20,20)});
+        };
         Caption(this, "StarSignal", 86, 12, 650, 42, 26, Ink, true);
         Caption(this, "Discord activity studio", 88, 55, 540, 25, 11, Muted);
 
@@ -110,6 +120,12 @@ internal sealed class Dashboard : Form
         var preview = Card(this, 585, 94, 390, 345, Surface);
         Caption(preview, "Activity preview", 18, 12, 320, 36, 16, Ink, true);
         var tile = Card(preview, 18, 60, 354, 265, Background);
+        var stripe = new Panel { Dock = DockStyle.Top, Height = 4 };
+        tile.Controls.Add(stripe);
+        stripe.Paint += (o,e) => {
+            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(stripe.ClientRectangle, Accent, Color.MediumPurple, 0f))
+                e.Graphics.FillRectangle(brush, stripe.ClientRectangle);
+        };
         previewType = Caption(tile, "", 16, 12, 320, 25, 10, Accent, true);
         previewTitle = Caption(tile, "", 16, 43, 320, 31, 18, Ink, true);
         previewDetails = Caption(tile, "", 16, 83, 320, 24, 10, Ink);
@@ -372,6 +388,11 @@ internal sealed class Dashboard : Form
     private static Panel Card(Control parent, int x, int y, int width, int height, Color color)
     {
         var card = new Panel { Location = new Point(x, y), Size = new Size(width, height), BackColor = color };
+        card.Paint += (o,e) => {
+            var r = card.ClientRectangle;
+            using (var border = new Pen(Color.FromArgb(53, 57, 77)))
+                e.Graphics.DrawRectangle(border, 0, 0, r.Width-1, r.Height-1);
+        };
         parent.Controls.Add(card);
         return card;
     }
